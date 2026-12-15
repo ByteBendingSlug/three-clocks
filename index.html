@@ -131,6 +131,20 @@
   .calfoot { display: flex; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; font-size: 12px; color: var(--meta);
     border-top: 1px solid var(--line); padding-top: 10px; }
   #calLast b { color: var(--ink); font-weight: 600; }
+  .caldetail { background: var(--bg); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+  .cdhead { font-weight: 700; }
+  .cdrow { display: flex; justify-content: space-between; gap: 10px; }
+  .cdrow span:first-child { color: var(--meta); white-space: nowrap; }
+  .cdrow span:last-child { text-align: right; }
+  .cdrow.me span:first-child { color: var(--ink); font-weight: 600; }
+  .cdtime { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid var(--line); font-weight: 600; }
+  .cdtime input { font: inherit; font-size: 15px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--btn-border); background: var(--card); color: var(--ink); }
+  .day .from { font-size: 9px; font-weight: 600; opacity: .85; line-height: 1; }
+  #calTip {
+    position: fixed; z-index: 20; pointer-events: none; background: var(--card); color: var(--ink); border-radius: 12px;
+    padding: 10px 12px; box-shadow: 0 4px 20px rgba(0,0,0,.18); font-size: 12px; min-width: 230px;
+    display: flex; flex-direction: column; gap: 5px; border: 1px solid var(--line);
+  }
   :root { color-scheme: light; } :root[data-theme="dark"] { color-scheme: dark; }
   /* appointment */
   .appt { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; margin-top: 2px; }
@@ -237,6 +251,7 @@
     </symbol>
   </svg>
 
+  <div id="calTip" hidden></div>
   <div class="row">
     <div class="dialwrap">
       <svg id="dial" viewBox="0 0 200 200" tabindex="0" role="slider"
@@ -307,8 +322,9 @@
         </div>
       </div>
       <div class="calgrid" id="calGrid"></div>
+      <div class="caldetail" id="calDetail" hidden></div>
       <div class="callegend">
-        <span>Tap a day: ✅ → ❌ → clear</span>
+        <span>Tap a day: ✅ → ❌ → clear · set a start time for ✅</span>
         <span><i class="ok"></i>possible</span>
         <span><i class="off"></i>out of touch</span>
         <span>⭐ everyone possible</span>
@@ -638,9 +654,30 @@
   const monthFmt = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric" });
   const keyOf = d => d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
   const fromKey = k => { const [y, m, d] = k.split("-").map(Number); return new Date(y, m - 1, d); };
+  // a day is "off", "ok" or "ok@HH:MM" (possible from that time, on that person's clock)
+  const VALID = /^(off|ok(@([01]\d|2[0-3]):[0-5]\d)?)$/;
+  const stOf = v => !v ? "" : v.startsWith("ok") ? "ok" : "off";
+  const timeOf = v => v && v.startsWith("ok@") ? v.slice(3) : null;
+  function convertTime(t, from, to) {                         // a start time on one clock → another clock
+    const [h, m] = t.split(":").map(Number);
+    let mins = h * 60 + m + (baseOf(to) - baseOf(from)) * 60;
+    const shift = Math.floor(mins / 1440); mins = ((mins % 1440) + 1440) % 1440;
+    return pad(Math.floor(mins / 60)) + ":" + pad(mins % 60) + (shift > 0 ? " +1 day" : shift < 0 ? " −1 day" : "");
+  }
+  function describe(c, k) {
+    const v = avail.days[c][k], t = timeOf(v);
+    if (!v) return "— not set";
+    if (v === "off") return "❌ out of touch";
+    if (!t) return "✅ possible";
+    return "✅ from " + t + (c !== mainId ? ` <span style="opacity:.65">(${convertTime(t, c, mainId)} ${EMOJI[mainId]})</span>` : "");
+  }
+  function detailRows(k) {
+    return `<div class="cdhead">${exportFmt.format(fromKey(k))}</div>` + CLOCK_IDS.map(c =>
+      `<div class="cdrow ${c === mainId ? "me" : ""}"><span>${EMOJI[c]} ${NAMES[c]}</span><span>${describe(c, k)}</span></div>`).join("");
+  }
   const normAvail = a => {
     const out = emptyAvail();
-    if (a && a.days) for (const c of CLOCK_IDS) for (const [k, v] of Object.entries(a.days[c] || {})) if (v === "ok" || v === "off") out.days[c][k] = v;
+    if (a && a.days) for (const c of CLOCK_IDS) for (const [k, v] of Object.entries(a.days[c] || {})) if (VALID.test(v)) out.days[c][k] = v;
     if (a && a.last && CLOCK_IDS.includes(a.last.clock)) out.last = a.last;
     return out;
   };
@@ -700,17 +737,19 @@
     for (let d = 1; d <= daysIn; d++) {
       const k = keyOf(new Date(calYear, calMonth, d));
       const mine = avail.days[mainId][k], past = k < todayKey;
-      const all = CLOCK_IDS.every(c => avail.days[c][k] === "ok");
-      const dots = CLOCK_IDS.map(c => `<i class="${avail.days[c][k] || ""}"></i>`).join("");
-      html += `<button class="day ${mine || ""} ${k === todayKey ? "today" : ""} ${past ? "past" : ""}" data-k="${k}" ${past ? "disabled" : ""}>` +
-        (mine ? `<span class="mark">${mine === "ok" ? "✅" : "❌"}</span>` : "") + (all ? `<span class="star">⭐</span>` : "") +
-        `${d}<span class="dots">${dots}</span></button>`;
+      const all = CLOCK_IDS.every(c => stOf(avail.days[c][k]) === "ok");
+      const dots = CLOCK_IDS.map(c => `<i class="${stOf(avail.days[c][k])}"></i>`).join("");
+      const st = stOf(mine), from = timeOf(mine);
+      html += `<button class="day ${st} ${k === todayKey ? "today" : ""} ${past ? "past" : ""}" data-k="${k}" ${past ? "disabled" : ""}>` +
+        (st ? `<span class="mark">${st === "ok" ? "✅" : "❌"}</span>` : "") + (all ? `<span class="star">⭐</span>` : "") +
+        `${d}` + (from ? `<span class="from">${from}</span>` : "") + `<span class="dots">${dots}</span></button>`;
     }
     grid.innerHTML = html;
+    renderDetail();
 
     const l = avail.last;
     document.getElementById("calLast").innerHTML = l
-      ? `Last edit: <b>${EMOJI[l.clock]} ${NAMES[l.clock]}</b> · ${exportFmt.format(fromKey(l.date))} → ${l.status === "ok" ? "✅ possible" : l.status === "off" ? "❌ out of touch" : "cleared"} · ${ago(l.at)}`
+      ? `Last edit: <b>${EMOJI[l.clock]} ${NAMES[l.clock]}</b> · ${exportFmt.format(fromKey(l.date))} → ${stOf(l.status) === "ok" ? "✅ possible" + (timeOf(l.status) ? " from " + timeOf(l.status) : "") : l.status === "off" ? "❌ out of touch" : "cleared"} · ${ago(l.at)}`
       : "No edits yet";
     document.getElementById("calSync").textContent =
       saving ? "Saving…" : syncError ? "⚠️ Couldn't save – check your connection" : online ? "🔗 Shared with everyone" : "📱 Only on this device";
@@ -718,9 +757,47 @@
 
   document.getElementById("calGrid").addEventListener("click", e => {
     const b = e.target.closest(".day"); if (!b || b.disabled) return;
-    const cur = avail.days[mainId][b.dataset.k];
-    setDay(b.dataset.k, cur === undefined ? "ok" : cur === "ok" ? "off" : null);   // ✅ → ❌ → clear
+    const cur = stOf(avail.days[mainId][b.dataset.k]);
+    selKey = b.dataset.k;
+    setDay(b.dataset.k, cur === "" ? "ok" : cur === "ok" ? "off" : null);   // ✅ → ❌ → clear
   });
+
+  // details of the tapped day (+ "possible from" time for your own ✅ day)
+  let selKey = null;
+  function renderDetail() {
+    const box = document.getElementById("calDetail");
+    if (document.activeElement && document.activeElement.id === "calFrom") return;   // don't disturb typing
+    if (!selKey) { box.hidden = true; return; }
+    const mine = avail.days[mainId][selKey];
+    box.hidden = false;
+    box.innerHTML = detailRows(selKey) + (stOf(mine) === "ok"
+      ? `<label class="cdtime">${EMOJI[mainId]} Possible from <input type="time" id="calFrom" value="${timeOf(mine) || ""}">
+         ${timeOf(mine) ? '<button class="pill" id="calFromClear" type="button">any time</button>' : '<span style="font-weight:400;color:var(--meta)">(optional)</span>'}</label>` : "");
+  }
+  document.getElementById("calDetail").addEventListener("change", e => {
+    if (e.target.id === "calFrom" && selKey && stOf(avail.days[mainId][selKey]) === "ok") {
+      const v = e.target.value; e.target.blur();
+      setDay(selKey, v ? "ok@" + v : "ok");
+    }
+  });
+  document.getElementById("calDetail").addEventListener("click", e => {
+    if (e.target.id === "calFromClear" && selKey) setDay(selKey, "ok");
+  });
+
+  // hover tooltip (computers with a mouse)
+  const tip = document.getElementById("calTip");
+  if (matchMedia("(hover: hover)").matches) {
+    document.getElementById("calGrid").addEventListener("mouseover", e => {
+      const b = e.target.closest(".day"); if (!b) return;
+      tip.innerHTML = detailRows(b.dataset.k); tip.hidden = false;
+      const r = b.getBoundingClientRect(), tr = tip.getBoundingClientRect();
+      let x = r.left + r.width / 2 - tr.width / 2, y = r.top - tr.height - 8;
+      if (y < 8) y = r.bottom + 8;
+      tip.style.left = Math.max(8, Math.min(x, innerWidth - tr.width - 8)) + "px"; tip.style.top = y + "px";
+    });
+    document.getElementById("calGrid").addEventListener("mouseleave", () => tip.hidden = true);
+    addEventListener("scroll", () => tip.hidden = true, { passive: true });
+  }
   document.getElementById("calPrev").addEventListener("click", () => { calMonth--; if (calMonth < 0) { calMonth = 11; calYear--; } renderCal(); });
   document.getElementById("calNext").addEventListener("click", () => { calMonth++; if (calMonth > 11) { calMonth = 0; calYear++; } renderCal(); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) fetchAvail(); });

@@ -4,7 +4,8 @@
 import { getStore } from "@netlify/blobs";
 
 const CLOCKS = ["wheel", "cat", "sos"];
-const STATUSES = ["ok", "off"];          // ok = possible, off = out of touch
+// "off" = out of touch, "ok" = possible, "ok@18:30" = possible from 18:30 (on that person's clock)
+const VALID = /^(off|ok(@([01]\d|2[0-3]):[0-5]\d)?)$/;
 const KEY = "availability";
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const KEEP_DAYS = 120;                   // marks older than this are forgotten
@@ -16,12 +17,12 @@ function clean(raw) {
   if (raw && typeof raw === "object" && raw.days) {
     for (const c of CLOCKS) {
       for (const [d, s] of Object.entries(raw.days[c] || {})) {
-        if (DATE_RE.test(d) && STATUSES.includes(s)) out.days[c][d] = s;
+        if (DATE_RE.test(d) && typeof s === "string" && VALID.test(s)) out.days[c][d] = s;
       }
     }
   }
   const l = raw && raw.last;
-  if (l && CLOCKS.includes(l.clock) && DATE_RE.test(l.date) && (l.status === null || STATUSES.includes(l.status)) && Number.isFinite(l.at)) {
+  if (l && CLOCKS.includes(l.clock) && DATE_RE.test(l.date) && (l.status === null || (typeof l.status === "string" && VALID.test(l.status))) && Number.isFinite(l.at)) {
     out.last = { clock: l.clock, date: l.date, status: l.status, at: l.at };
   }
   return out;
@@ -46,7 +47,7 @@ export default async (req) => {
   try { edit = await req.json(); } catch { return json({ error: "Bad JSON" }, 400); }
   const { clock, date } = edit || {};
   const status = edit && edit.status ? edit.status : null;
-  if (!CLOCKS.includes(clock) || !DATE_RE.test(date) || !(status === null || STATUSES.includes(status))) {
+  if (!CLOCKS.includes(clock) || !DATE_RE.test(date) || !(status === null || (typeof status === "string" && VALID.test(status)))) {
     return json({ error: "Bad edit" }, 400);
   }
 
