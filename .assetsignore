@@ -1,0 +1,15 @@
+# Only index.html is published as the page – everything else stays private
+node_modules
+functions
+netlify
+.git
+.github
+*.js
+*.mjs
+*.json
+*.jsonc
+*.toml
+*.lock
+*.lockb
+*.txt
+*.md
