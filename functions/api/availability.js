@@ -16,7 +16,7 @@ const KEY = "availability";
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ID_RE = /^[a-z0-9]{1,24}$/i;
 const KEEP_DAYS = 120;
-const MAX_GAMES = 60;
+const MAX_GAMES = 200;                 // to-do list + 🏆 done together
 
 const empty = () => ({ days: { wheel: {}, old: {}, cat: {}, sos: {} }, last: null, games: { list: [], last: null } });
 
@@ -31,7 +31,10 @@ function cleanGames(raw) {
       const votes = {};
       if (it.votes && typeof it.votes === "object") for (const c of CLOCKS) if (it.votes[c] === "up" || it.votes[c] === "down") votes[c] = it.votes[c];
       seen.add(it.id);
-      out.list.push({ id: it.id, title, done: it.done === true, votes });
+      const item = { id: it.id, title, done: it.done === true, votes };
+      if (item.done && Number.isFinite(it.doneAt)) item.doneAt = it.doneAt;          // 🏆 done together
+      if (item.done && CLOCKS.includes(it.doneBy)) item.doneBy = it.doneBy;
+      out.list.push(item);
     }
   }
   const l = raw && raw.last;
