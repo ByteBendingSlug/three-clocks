@@ -115,7 +115,7 @@
   .grow.dragging .grip { cursor: grabbing; }
   .rank { font-weight: 700; font-variant-numeric: tabular-nums; min-width: 22px; text-align: center; color: var(--meta); }
   .grow:first-child .rank { color: var(--sun); }
-  .gtitle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 15px; cursor: pointer; }
+  .gtitle { min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 15px; cursor: pointer; }
   .gtitle input { width: 18px; height: 18px; accent-color: var(--ok); flex-shrink: 0; }
   .gtitle span { overflow-wrap: anywhere; }
   .grow.done .gtitle span { text-decoration: line-through; color: var(--muted); }
@@ -125,6 +125,19 @@
   .gbtns button:hover { background: var(--card); color: var(--ink); }
   .gbtns button[data-a="del"]:hover { color: var(--off); }
   .gbtns button:disabled { opacity: .25; cursor: default; background: transparent; }
+  .gmain { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .gvotes { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; padding-left: 26px; }
+  .vbtn { border: 1px solid var(--btn-border); background: var(--card); border-radius: 999px; padding: 1px 9px; font-size: 13px;
+    cursor: pointer; opacity: .6; transition: opacity .15s ease, background .15s ease; }
+  .vbtn:hover { opacity: 1; }
+  .vbtn.on.up { background: var(--ok-bg); border-color: var(--ok); opacity: 1; }
+  .vbtn.on.down { background: var(--off-bg); border-color: var(--off); opacity: 1; }
+  .vwho { display: flex; gap: 2px; }
+  .vwho i { font-style: normal; padding: 1px 3px; border-radius: 6px; opacity: .3; filter: grayscale(1); font-size: 12px; }
+  .vwho i.up { background: var(--ok-bg); opacity: 1; filter: none; }
+  .vwho i.down { background: var(--off-bg); opacity: 1; filter: none; }
+  .vscore { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .vscore.pos { color: var(--ok); } .vscore.neg { color: var(--off); }
   .gamesempty { font-size: 13px; color: var(--muted); text-align: center; padding: 10px; }
   .gamesfoot { display: flex; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; font-size: 12px; color: var(--meta);
     border-top: 1px solid var(--line); padding-top: 10px; }
@@ -438,7 +451,7 @@
     try { localStorage.setItem("threeClocksMain", id); } catch (e) {}
     arrange(); tick();
     if (apptMoment !== null) showApptInputs();
-    renderCal();
+    renderCal(); renderGames();
   }
   for (const c of clocks) {
     const el = document.getElementById("card-" + c.id);
@@ -894,10 +907,35 @@
     if (g && Array.isArray(g.list)) for (const it of g.list) {
       if (!it || typeof it.title !== "string" || typeof it.id !== "string" || seen.has(it.id)) continue;
       const title = it.title.trim().slice(0, 60); if (!title) continue;
-      seen.add(it.id); out.list.push({ id: it.id, title, done: !!it.done });
+      const votes = {};
+      if (it.votes && typeof it.votes === "object") for (const c of CLOCK_IDS) if (it.votes[c] === "up" || it.votes[c] === "down") votes[c] = it.votes[c];
+      seen.add(it.id); out.list.push({ id: it.id, title, done: !!it.done, votes });
     }
     if (g && g.last && CLOCK_IDS.includes(g.last.clock)) out.last = { clock: g.last.clock, at: g.last.at };
     return out;
+  }
+  function voteHtml(g) {
+    const mine = g.votes[mainId], score = CLOCK_IDS.reduce((n, c) => n + (g.votes[c] === "up" ? 1 : g.votes[c] === "down" ? -1 : 0), 0);
+    return `<button class="vbtn up ${mine === "up" ? "on" : ""}" data-v="up" title="${EMOJI[mainId]} ${NAMES[mainId]}: want to play">👍</button>` +
+      `<button class="vbtn down ${mine === "down" ? "on" : ""}" data-v="down" title="${EMOJI[mainId]} ${NAMES[mainId]}: not for me">👎</button>` +
+      `<span class="vwho">${CLOCK_IDS.map(c => `<i class="${g.votes[c] || ""}" title="${NAMES[c]}: ${g.votes[c] === "up" ? "👍" : g.votes[c] === "down" ? "👎" : "no vote"}">${EMOJI[c]}</i>`).join("")}</span>` +
+      `<span class="vscore ${score > 0 ? "pos" : score < 0 ? "neg" : ""}">${score > 0 ? "+" : ""}${score}</span>`;
+  }
+  async function voteGame(id, v) {
+    const g = games.list.find(x => x.id === id); if (!g) return;
+    const next = g.votes[mainId] === v ? null : v;            // tap again to remove your vote
+    if (next) g.votes[mainId] = next; else delete g.votes[mainId];
+    renderGames();
+    if (!online) { try { localStorage.setItem(GAMES_LOCAL, JSON.stringify(games)); } catch (e) {} return; }
+    gamesSaving++;
+    try {
+      const r = await fetch(API, { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ type: "vote", clock: mainId, id, vote: next }) });
+      if (!r.ok) throw new Error("vote failed");
+      const raw = await r.json();
+      gamesSaving--;
+      if (!gamesBusy()) { games = normGames(raw.games); renderGames(); }
+    } catch (e) { gamesSaving--; syncError = true; renderCal(); }
   }
   function renderGames() {
     const ol = document.getElementById("gameList"), n = games.list.length;
@@ -905,7 +943,10 @@
       <li class="grow ${g.done ? "done" : ""}" data-id="${esc(g.id)}">
         <span class="grip" title="Drag to move">⋮⋮</span>
         <span class="rank">${i + 1}</span>
-        <label class="gtitle"><input type="checkbox" ${g.done ? "checked" : ""} aria-label="Played"><span>${esc(g.title)}</span></label>
+        <div class="gmain">
+          <label class="gtitle"><input type="checkbox" ${g.done ? "checked" : ""} aria-label="Played"><span>${esc(g.title)}</span></label>
+          <div class="gvotes">${voteHtml(g)}</div>
+        </div>
         <span class="gbtns">
           <button data-a="top" title="Move to top" ${i === 0 ? "disabled" : ""}>⤒</button>
           <button data-a="up" title="Move up" ${i === 0 ? "disabled" : ""}>↑</button>
@@ -941,11 +982,13 @@
     e.preventDefault();
     const inp = document.getElementById("gameNew"), title = inp.value.trim().slice(0, 60);
     if (!title || games.list.length >= 60) return;
-    games.list.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), title, done: false });
+    games.list.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), title, done: false, votes: {} });
     inp.value = "";
     saveGames();
   });
   document.getElementById("gameList").addEventListener("click", e => {
+    const vb = e.target.closest("button[data-v]");
+    if (vb) { voteGame(vb.closest(".grow").dataset.id, vb.dataset.v); return; }
     const btn = e.target.closest("button[data-a]"); if (!btn) return;
     const id = btn.closest(".grow").dataset.id, i = games.list.findIndex(g => g.id === id), a = btn.dataset.a;
     if (a === "top") moveGame(id, 0);

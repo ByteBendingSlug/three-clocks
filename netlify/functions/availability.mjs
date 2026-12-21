@@ -2,6 +2,7 @@
 // GET  /api/availability                                  -> everything
 // POST /api/availability {clock, date, status}            -> saves one calendar day (newest edit wins)
 // POST /api/availability {type: "games", clock, list}     -> saves the whole game list (newest edit wins)
+// POST /api/availability {type: "vote", clock, id, vote}  -> 👍 "up" / 👎 "down" / null on one game
 // Existing calendar marks are kept: the data lives in Netlify Blobs, not in the deployed files.
 import { getStore } from "@netlify/blobs";
 
@@ -24,8 +25,10 @@ function cleanGames(raw) {
       if (!it || typeof it.id !== "string" || !ID_RE.test(it.id) || seen.has(it.id) || typeof it.title !== "string") continue;
       const title = it.title.trim().slice(0, 60);
       if (!title) continue;
+      const votes = {};
+      if (it.votes && typeof it.votes === "object") for (const c of CLOCKS) if (it.votes[c] === "up" || it.votes[c] === "down") votes[c] = it.votes[c];
       seen.add(it.id);
-      out.list.push({ id: it.id, title, done: it.done === true });
+      out.list.push({ id: it.id, title, done: it.done === true, votes });
     }
   }
   const l = raw && raw.last;
@@ -71,8 +74,15 @@ export default async (req) => {
 
   if (edit.type === "games") {
     if (!CLOCKS.includes(edit.clock) || !Array.isArray(edit.list)) return json({ error: "Bad games" }, 400);
+    // order/titles/done come from the edit, votes always stay as stored (they change only via "vote")
+    const oldVotes = new Map(state.games.list.map(g => [g.id, g.votes]));
     state.games = cleanGames({ list: edit.list });
+    for (const g of state.games.list) g.votes = oldVotes.get(g.id) || {};
     state.games.last = { clock: edit.clock, at: Date.now() };
+  } else if (edit.type === "vote") {
+    const g = state.games.list.find(x => x.id === edit.id);
+    if (!CLOCKS.includes(edit.clock) || !g || !(edit.vote === null || edit.vote === "up" || edit.vote === "down")) return json({ error: "Bad vote" }, 400);
+    if (edit.vote) g.votes[edit.clock] = edit.vote; else delete g.votes[edit.clock];
   } else {
     const { clock, date } = edit;
     const status = edit.status ? edit.status : null;
