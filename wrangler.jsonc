@@ -1,0 +1,23 @@
+// Cloudflare Worker settings for Three Clocks
+{
+  // ⬇️ must be the same name as your Worker in the Cloudflare dashboard
+  "name": "three-clocks",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+
+  // the page itself (only index.html is published, see .assetsignore)
+  "assets": {
+    "directory": ".",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+
+  // shared storage for the calendar + game list
+  "kv_namespaces": [
+    {
+      "binding": "CLOCKS_KV",
+      // ⬇️ paste the ID of your KV namespace here (Storage & Databases → KV)
+      "id": "630c4c90aee847aca9ce2d3a5e20bd0b"
+    }
+  ]
+}
